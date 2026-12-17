@@ -1,0 +1,12 @@
+<resources>
+  <string name="app_name">FAST FIX</string>
+  <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+    <item name="android:fontFamily">sans</item>
+    <item name="android:colorAccent">#5D3B7E</item>
+    <item name="android:windowBackground">#F7F4FC</item>
+    <item name="android:statusBarColor">#F7F4FC</item>
+    <item name="android:navigationBarColor">#F7F4FC</item>
+    <item name="android:windowLightStatusBar">true</item>
+    <item name="android:windowLightNavigationBar">true</item>
+  </style>
+</resources>

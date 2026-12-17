@@ -1,0 +1,14 @@
+.gradle/
+build/
+supabase/.temp/
+local.properties
+*.p12
+*.jks
+*.keystore
+.env*
+
+res/values/firebase.xml
+google-services.json
+*firebase-adminsdk*.json
+*.sqlite*
+.DS_Store
