@@ -182,7 +182,7 @@ public final class MainActivity extends Activity {
                     JSONObject input = new JSONObject(json);
                     switch (operation) {
                         case "boot":
-                            reply(id, true, new JSONObject().put("pin", settings.contains("pin_hash"))
+                            reply(id, true, new JSONObject().put("managed",true).put("pin", settings.contains("pin_hash"))
                                 .put("local", settings.getBoolean("local_store", false)).put("mode", settings.getString("mode", "")));
                             break;
                         case "unlock": reply(id, true, unlock(input.getString("pin"))); break;
@@ -209,6 +209,29 @@ public final class MainActivity extends Activity {
                             getIntent().removeExtra("inbox");
                             reply(id,true,msg);
                             break;
+                        case "update":
+                            requireUnlocked();
+                            String url=input.getString("url");
+                            if(!url.startsWith("https://github.com/winzawhein/mobileshop-java-/releases/download/"))throw new IllegalArgumentException();
+                            android.app.DownloadManager dm=getSystemService(android.app.DownloadManager.class);
+                            long job=dm.enqueue(new android.app.DownloadManager.Request(Uri.parse(url)).setTitle("FAST FIX").setNotificationVisibility(1).setDestinationInExternalFilesDir(MainActivity.this,"updates","shop-"+System.currentTimeMillis()+".apk"));
+                            reply(id,true,job);break;
+                        case "progress":
+                            requireUnlocked();
+                            android.app.DownloadManager downloads=getSystemService(android.app.DownloadManager.class);
+                            long jobId=input.getLong("job");
+                            try(android.database.Cursor c=downloads.query(new android.app.DownloadManager.Query().setFilterById(jobId))){
+                                if(!c.moveToFirst())throw new IllegalStateException();
+                                int status=c.getInt(c.getColumnIndexOrThrow("status"));
+                                if(status==16)throw new IllegalStateException();
+                                if(status==8){
+                                    Intent view=new Intent(Intent.ACTION_VIEW).setDataAndType(downloads.getUriForDownloadedFile(jobId),"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                                    startActivity(view);reply(id,true,100);
+                                }else{
+                                    long size=c.getLong(c.getColumnIndexOrThrow("total_size"));
+                                    reply(id,true,size<=0?0:Math.min(99,c.getLong(c.getColumnIndexOrThrow("bytes_so_far"))*100/size));
+                                }
+                            }break;
                         case "network": requireUnlocked(); reply(id, true, network(input)); break;
                         case "storeSession":
                             requireUnlocked(); storeSession(input.getJSONObject("session")); reply(id, true, true); break;
@@ -379,6 +402,9 @@ public final class MainActivity extends Activity {
             || !route.matches("/api/[a-zA-Z0-9_?&=./-]+") || route.contains("..")) throw new IllegalArgumentException();
         String endpoint = base.toString().replaceAll("/+$", "") + route;
         okhttp3.Request.Builder builder = new okhttp3.Request.Builder().url(endpoint).header("Accept","application/json");
+        String install=settings.getString("install",null);
+        if(install==null){install=java.util.UUID.randomUUID().toString();settings.edit().putString("install",install).commit();}
+        builder.header("X-Install",install).header("X-Version",String.valueOf(getPackageManager().getPackageInfo(getPackageName(),0).versionCode));
         String token=request.optString("token");
         if(!token.isEmpty())builder.header("Authorization","Bearer "+token);
         if(request.has("body"))builder.post(okhttp3.RequestBody.create(request.getJSONObject("body").toString(),

@@ -496,6 +496,7 @@ function detail(s){
 }
 
 function renderPage(s){
+ if(s.screen==='billing'&&policy)return billingPage();
  if(role==='staff'&&['reports','expenseForm','stockForm','team','export'].includes(s.screen))return settings();
  switch(s.screen){
   case 'inbox':case 'message':case 'compose':return online()?inbox(s):settings();
@@ -528,7 +529,7 @@ const localActor={id:'local-owner',role:'manager',name:'ဆိုင်ရှင
 let state=D.empty(), account=null, session=null, bootInfo={}, opened=false, busy=false, syncing=false, pending=null, photoDraft=null;
 let mode='', lastBack='home';
 const awaiting=new Map();
-const errorText={
+const errorText={device_limit:'ဖုန်းအရေအတွက် ပြည့်နေပါသည်။',staff_limit:'ဝန်ထမ်းဦးရေ ပြည့်နေပါသည်။',suspended:'ဆိုင်ကို ပိတ်ထားပါသည်။ စီမံသူထံ ဆက်သွယ်ပါ။',
  linked:'ချိတ်ဆက်ထားသော စာရင်းများ ရှိပါသည်။ နောက်ဆုံးအဝင်အထွက် သို့မဟုတ် မူရင်းဘောက်ချာကို အရင်စစ်ပါ။',
  locked:'လုံခြုံရေးကုဒ်ဖြင့် အရင်ဝင်ပါ။', invalid:'ဖြည့်ထားသည့် အချက်အလက်ကို ပြန်စစ်ပါ။',
  operation:'ဆောင်ရွက်ချက် မပြီးမြောက်ပါ။ ပြန်ကြိုးစားပါ။', request:'ဆောင်ရွက်ချက် ပုံစံမမှန်ပါ။',
@@ -604,12 +605,48 @@ function origin(value){
 function launchLocal(value){
  mode='local';account=localActor;role='manager';receive(value||D.empty());opened=true;go('primary','home');
 }
+let policy=null,lastCheck=0,offline=false;
+function allowedOffline(t,p){
+ return !!t&&Date.now()>=t&&Date.now()-t<86400000&&p&&!p.gate&&(!p.until||D.date()<=p.until);
+}
+function applyPolicy(p){
+ policy=p;
+ if(!p)return;
+ const c=p.config;
+ const css=document.documentElement.style;
+ css.setProperty('--shop',c.color);css.setProperty('--cta',c.button);
+ css.setProperty('--curve',c.radius+'px');css.setProperty('--size',c.font+'px');
+}
+function remember(){
+ if(!session||!policy||offline)return;
+ lastCheck=Date.now();
+ session.cached=policy.gate?null:{at:lastCheck,policy,state};
+ native('storeSession',{session}).catch(()=>{});
+}
+function upgrade(){
+ return policy?.config.latest>policy?.version?'<button class="primary wide" data-action="upgrade">ဗားရှင်းအသစ် တင်မည်</button><p id="download"></p>':'';
+}
+function billingPage(){
+ const c=policy.config, d=ui.draft, status=policy.payment?.status;
+ const header=policy.gate?'':formHead('သက်တမ်းတိုးရန်',account.shopName,'settings');
+ return header+'<div class="form-card">'+info('အစီအစဉ်',policy.plan)+info('သက်တမ်း',policy.until||'အကန့်အသတ်မရှိ')+
+ (status?info('တောင်းဆိုချက်',({approved:'အတည်ပြုပြီး',pending:'စောင့်ဆိုင်းဆဲ',rejected:'ငြင်းပယ်ထားသည်'})[status]):'')+'</div>'+
+ (role!=='manager'?'<p>ဆိုင်ရှင်ထံ ဆက်သွယ်ပါ။</p>':status==='pending'?'':!c.wallets.length?'<p>ငွေလက်ခံအကောင့်အတွက် စီမံသူထံ ဆက်သွယ်ပါ။</p>':
+ '<form class="entry" data-form="subscribe"><div class="form-card">'+select('သက်တမ်း','months',[1,3,12].map((n,i)=>[String(n),fmt(n)+' လ • '+money(c.prices[i])]),d.months||'1')+
+ select('ငွေလွှဲရန်','wallet',c.wallets,d.wallet||c.wallets[0])+'</div>'+proof(d,'ငွေလွှဲပြီးကြောင်း ပုံထည့်ပါ')+save(d,'သက်တမ်းတိုးရန် တောင်းဆိုမည်')+'</form>');
+}
+function restricted(){
+ const gate=policy.gate;
+ return '<div class="page"><div class="entry"><h2>'+esc(policy.config.name)+'</h2><h3>'+({expired:'သက်တမ်းကုန်နေပါသည်',maintenance:'ခေတ္တ ပြုပြင်နေပါသည်',suspended:'ဆိုင်ပိတ်ထားပါသည်',update:'ဗားရှင်းအသစ် တင်ရန်လိုပါသည်'})[gate]+'</h3>'+
+ (gate==='expired'?billingPage():'')+upgrade()+'<button class="outline wide" data-action="refresh">ပြန်စစ်မည်</button><button class="outline wide" data-action="signout">အကောင့်ထွက်မည်</button></div></div>';
+}
+
 function launchCloud(auth,result,ask=false){
- mode='cloud';session=auth;account=result.user||auth.user;role=account.role;receive(result.state);opened=true;go('primary','home');
- deviceToken='';if(online()){registerPush(ask);window.openShopMessage();}
+ offline=!!result.cachedMode;applyPolicy(result.policy);mode='cloud';session=auth;account=result.user||auth.user;role=account.role;receive(result.state);opened=true;go('primary','home');
+ remember();deviceToken='';if(online()&&!offline&&!policy?.gate){registerPush(ask);window.openShopMessage();}
 }
 async function resumeMode(){
- if(bootInfo.mode==='local'&&bootInfo.local){launchLocal(await native('load'));return;}
+ if(!bootInfo.managed&&bootInfo.mode==='local'&&bootInfo.local){launchLocal(await native('load'));return;}
  if(bootInfo.mode==='cloud'){
    const saved=await native('session');
    if(saved){
@@ -618,13 +655,16 @@ async function resumeMode(){
        const result=await network('/api/state',undefined,saved.base,saved.token);
        launchCloud(saved,result);return;
      }catch(e){
+       if(e.code==='network'&&allowedOffline(saved.cached?.at,saved.cached?.policy)){
+        lastCheck=saved.cached.at;return launchCloud(saved,{...saved.cached,cachedMode:true});
+       }
        if(e.code==='unauthorized')await native('signout');
        ui.draft={base:saved.base,login:saved.login};
        ui.screen='login';ui.notice=errorText[e.code]||errorText.network;render();return;
      }
    }
  }
- go('primary','welcome');
+ go('primary',bootInfo.managed?'login':'welcome');
 }
 async function start(){
  try{
@@ -640,16 +680,29 @@ async function refresh(manual=false){
  const active=session;
  try{
    const result=await network('/api/state?version='+state.version+(online()?'&sync='+state.sync:''));
-   if(active!==session||busy||result.state?.sync<state.sync)return;
+   if(active!==session||busy)return;
+   const wasLocked=!!policy?.gate;
+   const changed=offline||JSON.stringify(policy)!==JSON.stringify(result.policy||null);
+   offline=false;
+   if(result.policy)applyPolicy(result.policy);
+   if(changed&&result.state)receive(result.state);
+   if(wasLocked&&!policy?.gate){go('primary','home');registerPush(true);}else if(changed)render('primary',true);
+   if(result.policy&&(changed||Date.now()-lastCheck>300000))remember();
    today=D.date();
    if(!result.unchanged&&result.state.version>=state.version){
-     receive(result.state);
+     receive(result.state);remember();
      if(['home','sales','repairs','stock','reports','detail','search','inbox','message'].includes(ui.screen)&&!root.querySelector('input:focus,select:focus,textarea:focus'))
        render('primary',true);
    }
    if(manual)notice('နောက်ဆုံးစာရင်းကို ရယူထားပါသည်။');
  }catch(e){
    if(active!==session)return;
+   if(policy&&e.code==='network'){
+    if(!allowedOffline(lastCheck,policy)&&!policy.gate){
+     opened=false;mode='';session=null;policy=null;receive(D.empty());return go('primary','login',{notice:errorText.network});
+    }
+    if(!offline){offline=true;render();}
+   }
    if(e.code==='unauthorized'){
      const old=session;
      await native('signout').catch(()=>{});
@@ -670,6 +723,7 @@ document.addEventListener('visibilitychange',()=>{
 
 const gates=['opening','welcome','unlock','localSetup'];
 function gateView(s){
+ if(bootInfo.managed&&s.screen==='welcome')return navButton('login','ဆိုင်အကောင့်ဝင်မည်','cloud','primary wide');
  if(s.screen==='opening')return '<p class="sub">စာရင်းဖွင့်နေပါသည်…</p>';
  if(s.screen==='unlock')return '<h2>လုံခြုံရေးကုဒ်</h2><form data-form="unlock" class="entry">'+fld('ကုဒ်','pin','','password','inputmode="numeric" required','ဂဏန်း ၆–၁၀ လုံး')+save({},'ဝင်မည်',false)+'</form>';
  if(s.screen==='localSetup')return '<h2>ဤဖုန်းပေါ် ဆိုင်စာရင်း စတင်ရန်</h2><p class="sub">ဤဖုန်းထဲမှာ စာရင်းသိမ်းနိုင်ပါတယ်။ ဖုန်းပြောင်းမယ်ဆိုရင် မိတ္တူဖိုင် ထုတ်ထားပါ။</p>'+
@@ -684,7 +738,7 @@ function settings(){
  return title('အကောင့်နှင့် ဆက်တင်',esc(account?.shopName||'ဖုန်းဆိုင်'))+
  '<div class="form-card"><h3>'+I('user')+esc(account?.name||'ဆိုင်ရှင်')+'</h3><p class="sub">'+(role==='manager'?'ဆိုင်ရှင်':'ဝန်ထမ်း')+' · '+(mode==='cloud'?'ချိတ်ဆက်ထားသော ဆိုင်စာရင်း':'ဤဖုန်းပေါ်မှ စာရင်း')+'</p></div>'+
  '<div class="section"><h3>ဆိုင်စာရင်းနှင့် လုံခြုံရေး</h3></div>'+
- list([...(online()?[row('receipt','အသိပေးစာများ','စာဖတ်ရန်၊ ခွင့်တောင်းစာကြည့်ရန်','','data-go="inbox"'),row('cloud','ဖုန်းအသိပေးချက် ချိတ်မည်','ဤဖုန်းတွင် အသိပေးစာ လက်ခံရန်','','data-action="registerPush"')]:[]),row('lock','လုံခြုံရေးကုဒ်','ဖုန်းပေါ် အက်ပ်ဖွင့်ခွင့်','','data-go="pin"'),
+ list([...(policy?[row('receipt','သက်တမ်းတိုးရန်',policy.plan+' · '+(policy.until||'အကန့်အသတ်မရှိ'),'','data-go="billing"')]:[]),...(online()?[row('receipt','အသိပေးစာများ','စာဖတ်ရန်၊ ခွင့်တောင်းစာကြည့်ရန်','','data-go="inbox"'),row('cloud','ဖုန်းအသိပေးချက် ချိတ်မည်','ဤဖုန်းတွင် အသိပေးစာ လက်ခံရန်','','data-action="registerPush"')]:[]),row('lock','လုံခြုံရေးကုဒ်','ဖုန်းပေါ် အက်ပ်ဖွင့်ခွင့်','','data-go="pin"'),
  ...(role==='manager'?[row('box','စာရင်းမိတ္တူ','သိမ်းမည် / ပြန်ယူမည်','','data-go="export"'),row('receipt','လုပ်ဆောင်မှု မှတ်တမ်း','ဘယ်သူ၊ ဘယ်အချိန် စာရင်းပြောင်းခဲ့သည်','','data-go="audit"')]:[]),
  ...(role==='manager'&&mode==='cloud'?[row('user','ဝန်ထမ်းများ','အကောင့်ဖွင့်၊ ပိတ်၊ စကားဝှက်ပြောင်း','','data-go="team"')]:[])])+
  '<div class="button-stack" style="margin-top:12px">'+
@@ -709,7 +763,7 @@ function accountScreen(s){
      'data-staff-id="'+esc(user.id)+'"'));
    const person=s.staff?.find(u=>u.id===d.staffId);
    const edit=person?'<div class="form-card"><h3>'+esc(person.name)+'</h3><button class="outline wide" data-action="staffToggle">'+(person.enabled?'အကောင့်ပိတ်မည်':'အကောင့်ပြန်ဖွင့်မည်')+'</button>'+
-    '<form data-form="staffReset" class="entry">'+fld('စကားဝှက်အသစ်','password','','password','minlength="10" maxlength="128" required')+save({},'စကားဝှက်ပြောင်းမည်',false)+'</form></div>':'';
+    (person.legacy?'<p class="sub">မျှသုံးအကောင့်၏ စကားဝှက်ကို ဤနေရာမှ ပြောင်းမရပါ။</p>':'<form data-form="staffReset" class="entry">'+fld('စကားဝှက်အသစ်','password','','password','minlength="10" maxlength="128" required')+save({},'စကားဝှက်ပြောင်းမည်',false)+'</form>')+'</div>':'';
    return formHead('ဝန်ထမ်း အကောင့်များ','ဆိုင်စာရင်း သုံးနိုင်သော ဝန်ထမ်းများ','settings')+
    list(staffRows)+edit+'<div class="section"><h3>ဝန်ထမ်းအသစ်</h3></div>'+
    '<form data-form="staff" class="entry"><div class="form-card">'+fld('ဝန်ထမ်းအမည်','name',d.name,'text','required')+
@@ -739,6 +793,16 @@ function render(key='primary',keepScroll=false){
     '<button class="icon-btn" data-go="search" aria-label="ရှာဖွေရန်">'+I('search')+'</button><button class="icon-btn avatar" data-go="settings" aria-label="အကောင့်နှင့် ဆက်တင်">'+(role==='manager'?'ရှင်':'ဝန်')+'</button></div></div>'+
     '<div class="page">'+noticeHtml+renderPage(ui)+'</div><nav class="bottom" aria-label="အဓိက ကဏ္ဍများ">'+
     items.map(([screen,icon,label])=>'<button class="nav-item '+(active===screen?'active':'')+'" data-go="'+screen+'" '+(active===screen?'aria-current="page"':'')+'><span class="nav-icon">'+I(icon)+'</span>'+label+'</button>').join('')+'</nav>';
+ }
+ if(opened&&policy){
+  if(policy.gate)root.innerHTML=restricted().replace('<div class="entry">','<div class="entry">'+noticeHtml);
+  else{
+   const c=policy.config;
+   const brand=root.querySelector('.mini-brand');
+   if(brand&&(c.logo||c.name!=='FAST FIX'))brand.innerHTML=(c.logo?'<img style="max-width:46px" src="'+esc(c.logo)+'">':'')+esc(c.name);
+   const page=root.querySelector('.page');
+   page.insertAdjacentHTML('afterbegin',(offline?'<div class="notice">အင်တာနက်ပြတ်နေသည်။ စာရင်းကြည့်ရန်သာ</div>':'')+(ui.screen==='home'?upgrade()+(c.banner?'<div class="notice">'+esc(c.banner)+'</div>':''):''));
+  }
  }
  root.querySelector('.page').scrollTop=scroll;
  root.setAttribute('aria-busy',String(busy));
@@ -792,6 +856,7 @@ window.shopBack=()=>{
  go('primary',target,{id:lastBack==='detail'?ui.id:undefined});return true;
 };
 async function change(type,data){
+ if(offline||policy?.gate)throw error('network');
  today=D.date();
  if(mode==='local'){
    const photos={};
@@ -805,7 +870,7 @@ async function change(type,data){
  const key=pending?.key||uid();
  try{
    const result=await network('/api/change',{type,data,key});
-   pending=null;receive(result.state);return result;
+   pending=null;receive(result.state);remember();return result;
  }catch(e){
    if(e.code==='network')pending={signature,key,type,data};
    else pending=null;
@@ -848,6 +913,11 @@ function setPinInputs(data){
 }
 async function submit(form){
  const type=form.dataset.form;
+ if(type==='subscribe'){
+  const values=Object.fromEntries(new FormData(form));
+  await network('/api/renew',{months:Number(values.months),wallet:values.wallet,photo:ui.draft.photo,revision:policy.revision});
+  policy.payment={status:'pending'};ui.draft={};return render();
+ }
  if(type==='announce'){
   const data={...Object.fromEntries(new FormData(form)),photo:ui.draft.photo};
   return finish(type,await change(type,data));
@@ -865,6 +935,7 @@ async function submit(form){
    bootInfo=await native('boot');
    return resumeMode();
  }
+ if(bootInfo.managed&&type==='localSetup')throw error('forbidden');
  if(type==='localSetup'){
    await native('setPin',{...setPinInputs(data),create:true});
    bootInfo=await native('boot');
@@ -961,15 +1032,27 @@ function isBackup(value){
  return photoOkay&&[...value.state.jobs,...value.state.sales].every(r=>[r.photo,r.deliveryPhoto].every(ref=>!ref||Object.prototype.hasOwnProperty.call(value.photos,ref)));
 }
 async function handleAction(action){
+ if(action==='upgrade'){
+  const job=await native('update',{url:policy.config.apk});
+  for(let n=0;n<600;n++){
+   await new Promise(r=>setTimeout(r,700));
+   const value=await native('progress',{job});
+   const el=root.querySelector('#download');
+   if(el)el.textContent=fmt(value)+'%';
+   if(value===100)return;
+  }
+  throw error('network');
+ }
  if(action==='registerPush'){deviceToken='';await registerPush(true);if(deviceToken)notice('ဖုန်းချိတ်ပြီးပါပြီ။ Android ဆက်တင်တွင် အသိပေးချက် ခွင့်ပြုထားပါ။');return;}
+ if(bootInfo.managed&&action==='openLocal')throw error('forbidden');
  if(action==='openLocal'){await native('setMode',{mode:'local'});bootInfo=await native('boot');return launchLocal(await native('load'));}
  if(action==='refresh'){busy=false;return refresh(true);}
  if(action==='lock'){
    await native('lock');opened=false;session=null;mode='';receive(D.empty());pending=null;photoDraft=null;return go('primary','unlock');
  }
  if(action==='signout'){
-   await network('/api/logout',online()?{token:deviceToken}:{}).catch(e=>{if(e.code!=='unauthorized')throw e;});
-   await native('signout');opened=false;session=null;mode='';receive(D.empty());pending=null;bootInfo=await native('boot');return go('primary','welcome');
+   if(!offline)await network('/api/logout',online()?{token:deviceToken}:{}).catch(e=>{if(e.code!=='unauthorized')throw e;});
+   await native('signout');offline=false;policy=null;opened=false;session=null;mode='';receive(D.empty());pending=null;bootInfo=await native('boot');return go('primary','welcome');
  }
  if(action==='retryPending'&&pending){const {type,data}=pending;return finish(type,await change(type,data),data.record);}
  if(action==='staffToggle'){

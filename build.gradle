@@ -6,8 +6,8 @@ android {
   applicationId 'com.phoneyone.shop'
   minSdk 26
   targetSdk 34
-  versionCode 3
-  versionName '1.1.0'
+  versionCode 4
+  versionName '1.2.0'
  }
  sourceSets.main {
   manifest.srcFile 'AndroidManifest.xml'
@@ -27,7 +27,7 @@ android {
  }
  buildTypes {
   debug { applicationIdSuffix '.originaltest'; if(signingConfigs.findByName('shop')) signingConfig signingConfigs.shop }
-  release { if(signingConfigs.findByName('shop')) signingConfig signingConfigs.shop }
+  release { applicationIdSuffix '.original'; if(signingConfigs.findByName('shop')) signingConfig signingConfigs.shop }
  }
 }
 dependencies { implementation 'com.google.firebase:firebase-messaging:24.0.3' }

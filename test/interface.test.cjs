@@ -157,3 +157,18 @@ test('login loading restores button after request',async()=>{
  if(btn.disabled||btn.childNodes[0]!=='login')throw Error('restore');
  })()`);
 });
+
+test('managed mode requires a shop, respects expiry and requires payment proof',()=>{
+ const {run}=runtime();
+ const welcome=run("bootInfo={managed:true,local:true};gateView({screen:'welcome'})");
+ assert.doesNotMatch(welcome,/openLocal|localSetup/);
+ assert.equal(run("allowedOffline(Date.now()-86500000,{})"),false);
+ assert.equal(run("allowedOffline(Date.now()-1000,{gate:'expired'})"),false);
+ assert.equal(run("allowedOffline(Date.now()-1000,{})"),true);
+ const html=run("role='manager';account={shopName:'demo'};policy={gate:'expired',plan:'Basic',config:{prices:[1,2,3],wallets:['KPay 09']}};restricted()");
+ assert.match(html,/KPay 09/);
+ assert.match(html,/data-form="subscribe"/);
+ assert.match(html,/disabled/);
+ assert.doesNotMatch(run("role='staff';restricted()"),/data-form="subscribe"/);
+ assert.doesNotMatch(run("role='manager';policy.gate='maintenance';restricted()"),/data-form="subscribe"/);
+});
